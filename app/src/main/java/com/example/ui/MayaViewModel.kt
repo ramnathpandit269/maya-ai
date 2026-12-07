@@ -17,6 +17,7 @@ import com.example.model.ScheduledTask
 import com.example.model.VoiceEngineMode
 import com.example.overlay.MayaOverlayService
 import com.example.scheduler.TaskScheduler
+import com.example.voice.MayaRuntimeState
 import com.example.voice.MayaSpeechController
 import com.example.voice.MayaVoiceEngine
 import kotlinx.coroutines.delay
@@ -150,6 +151,11 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
                 Pair(state, level)
             }.collect { (orbState, level) ->
                 _uiState.update {
+                    MayaRuntimeState.update(
+                        orbState = orbState,
+                        isLiveMode = it.isLiveMode,
+                        audioLevel = level
+                    )
                     it.copy(orbState = orbState, audioLevel = level)
                 }
             }
@@ -324,7 +330,10 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
         if (speechController.isListening.value && !_uiState.value.isLiveMode) {
             speechController.stopAll()
         } else {
-            _uiState.update { it.copy(isLiveMode = false) }
+            _uiState.update {
+                MayaRuntimeState.update(it.orbState, false, it.audioLevel)
+                it.copy(isLiveMode = false)
+            }
             speechController.startSingleListening()
         }
     }
@@ -333,11 +342,17 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
         val nextLive = !_uiState.value.isLiveMode
         if (nextLive) {
             voiceEngine.stop()
-            _uiState.update { it.copy(isLiveMode = true) }
+            _uiState.update {
+                MayaRuntimeState.update(it.orbState, true, it.audioLevel)
+                it.copy(isLiveMode = true)
+            }
             showNotice("Live मोड शुरू — अब आप 'माया' बोलकर या सीधे लगातार बात कर सकते हैं।")
             speechController.startLiveMode()
         } else {
-            _uiState.update { it.copy(isLiveMode = false) }
+            _uiState.update {
+                MayaRuntimeState.update(MayaOrbState.IDLE, false, 0f)
+                it.copy(isLiveMode = false)
+            }
             speechController.stopAll()
             voiceEngine.stop()
             showNotice("Live मोड बंद किया गया।")
