@@ -1,10 +1,9 @@
-import java.io.File
-import java.util.Base64
-
 plugins {
   alias(libs.plugins.android.application)
   alias(libs.plugins.kotlin.compose)
+  // alias(libs.plugins.google.devtools.ksp)
   alias(libs.plugins.secrets)
+  // No Firebase / Google Services plugin — Maya runs 100% local + optional user REST API keys
 }
 
 android {
@@ -12,7 +11,7 @@ android {
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
   defaultConfig {
-    applicationId = "com.akshay.maya.cyberorb"
+    applicationId = "com.akshay.maya.cyberorb2026"
     minSdk = 24
     targetSdk = 36
     versionCode = 1
@@ -77,7 +76,8 @@ secrets {
   ignoreList.add("FIREBASE_APPCHECK_DEBUG_TOKEN")
 }
 
-// Zero Firebase: all Firebase, Room, and unused dependencies are commented out for a clean, lean APK.
+// Some unused dependencies are commented out below instead of being removed.
+// This makes it easy to add them back in the future if needed.
 dependencies {
   implementation(platform(libs.androidx.compose.bom))
   // implementation(platform(libs.firebase.bom))
@@ -134,43 +134,3 @@ dependencies {
   // "ksp"(libs.androidx.room.compiler)
   // "ksp"(libs.moshi.kotlin.codegen)
 }
-
-val ensureDebugKeystore = tasks.register("ensureDebugKeystore") {
-  val keystoreFile = rootProject.file("debug.keystore")
-  val base64File = rootProject.file("debug.keystore.base64")
-  doLast {
-    if (keystoreFile.exists()) return@doLast
-    if (base64File.exists()) {
-      val decoded = Base64.getMimeDecoder().decode(base64File.readText())
-      keystoreFile.writeBytes(decoded)
-      return@doLast
-    }
-    val isWindows = System.getProperty("os.name").lowercase().contains("win")
-    val keytoolName = if (isWindows) "keytool.exe" else "keytool"
-    val keytoolExe = File(System.getProperty("java.home"), "bin/$keytoolName")
-    val keytoolCmd = if (keytoolExe.exists()) keytoolExe.absolutePath else "keytool"
-    val process = ProcessBuilder(
-      keytoolCmd,
-      "-genkeypair",
-      "-v",
-      "-keystore", keystoreFile.absolutePath,
-      "-storepass", "android",
-      "-alias", "androiddebugkey",
-      "-keypass", "android",
-      "-keyalg", "RSA",
-      "-keysize", "2048",
-      "-validity", "10000",
-      "-dname", "CN=Android Debug,O=Android,C=US"
-    ).redirectErrorStream(true).start()
-    val output = process.inputStream.bufferedReader().readText()
-    val exitCode = process.waitFor()
-    if (exitCode != 0) {
-      throw GradleException("Failed to auto-generate debug.keystore (exit $exitCode): $output")
-    }
-  }
-}
-
-tasks.matching { it.name == "validateSigningDebug" }.configureEach {
-  dependsOn(ensureDebugKeystore)
-}
-
