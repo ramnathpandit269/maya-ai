@@ -1,5 +1,5 @@
-# Build-ID: 1796652068743
-# Package-ID: com.akshay.app.mayaai
+# Build-ID: 1796655339073
+# Package-ID: com.maya.in
 name: Build Android APK
 
 on:
@@ -31,7 +31,7 @@ jobs:
           python3 - << 'PYEOF'
           import os, re, xml.etree.ElementTree as ET
 
-          APP_ID = "com.akshay.app.mayaai"
+          APP_ID = "com.maya.in"
           for candidate in ("app/build.gradle", "app/build.gradle.kts"):
               if not os.path.isfile(candidate):
                   continue
