@@ -66,6 +66,7 @@ class MayaOverlayService : Service() {
             showScreenRimOverlay()
             showMiniOrb()
             observeMayaVoiceState()
+            rimOverlayView?.updateSnapshot(MayaRuntimeState.snapshot.value)
             _isRunning.value = true
         } else {
             stopSelf()
@@ -157,7 +158,12 @@ class MayaOverlayService : Service() {
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
                 WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
-        )
+        ).apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                layoutInDisplayCutoutMode =
+                    WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
 
         runCatching {
             wm.addView(rimView, params)
@@ -391,17 +397,23 @@ class MayaOverlayService : Service() {
             if (show && visibility != VISIBLE) {
                 visibility = VISIBLE
             }
-            if (show && !spinAnimator.isStarted) {
-                spinAnimator.start()
+            if (show) {
+                if (spinAnimator.isPaused) {
+                    spinAnimator.resume()
+                } else if (!spinAnimator.isStarted) {
+                    spinAnimator.start()
+                }
             }
             fadeAnimator = ValueAnimator.ofFloat(currentAlpha, if (show) 1f else 0f).apply {
-                duration = 380L
+                duration = 360L
                 addUpdateListener { anim ->
                     currentAlpha = anim.animatedValue as Float
                     invalidate()
                     if (!show && currentAlpha <= 0.01f) {
                         visibility = GONE
-                        spinAnimator.pause()
+                        if (spinAnimator.isRunning) {
+                            spinAnimator.pause()
+                        }
                     }
                 }
                 start()
@@ -466,6 +478,7 @@ class MayaOverlayService : Service() {
         const val NOTIFICATION_ID = 7021
         const val ACTION_STOP_OVERLAY = "com.akshay.maya.ACTION_STOP_OVERLAY"
         const val EXTRA_START_LISTENING = "extra_start_listening"
+        const val EXTRA_AUTO_LISTEN = EXTRA_START_LISTENING
 
         private val _isRunning = MutableStateFlow(false)
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()

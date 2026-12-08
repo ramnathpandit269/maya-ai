@@ -1,6 +1,8 @@
 package com.example.ui
 
 import android.app.Application
+import android.media.AudioManager
+import android.media.ToneGenerator
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -20,6 +22,7 @@ import com.example.scheduler.TaskScheduler
 import com.example.voice.MayaRuntimeState
 import com.example.voice.MayaSpeechController
 import com.example.voice.MayaVoiceEngine
+import com.example.voice.MayaWakeService
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,6 +47,7 @@ data class MayaUiState(
     val speakingMessageId: String? = null,
     val statusNotice: String? = null,
     val isOverlayRunning: Boolean = false,
+    val requestContactsPermission: Boolean = false,
     val currentTimeMillis: Long = System.currentTimeMillis()
 ) {
     val activeSession: ChatSession?
@@ -68,6 +72,12 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
 
     private val speechController = MayaSpeechController(
         context = appContext,
+        onWakeWordOnlyDetected = {
+            handleWakeWordOnly()
+        },
+        onWakeWordWithCommand = {
+            playWakeChime()
+        },
         onFinalTranscript = { spoken ->
             if (spoken.isNotBlank()) {
                 sendMessage(spoken)
@@ -102,6 +112,8 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
         if (loadedSessions.isEmpty()) {
             localStore.saveSessions(initialSessions)
         }
+
+        speechController.setAssistantName(savedSettings.assistantName)
 
         _uiState.update {
             it.copy(
@@ -232,6 +244,10 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { it.copy(tasks = updatedTasks) }
             }
 
+            if (reply.needsContactsPermission) {
+                _uiState.update { it.copy(requestContactsPermission = true) }
+            }
+
             val assistantMsg = ChatMessage(
                 isUser = false,
                 text = reply.text,
@@ -330,6 +346,7 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
         if (speechController.isListening.value && !_uiState.value.isLiveMode) {
             speechController.stopAll()
         } else {
+            MayaWakeService.stop(appContext)
             _uiState.update {
                 MayaRuntimeState.update(it.orbState, false, it.audioLevel)
                 it.copy(isLiveMode = false)
@@ -342,13 +359,16 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
         val nextLive = !_uiState.value.isLiveMode
         if (nextLive) {
             voiceEngine.stop()
+            MayaWakeService.start(appContext)
+            playWakeChime()
             _uiState.update {
                 MayaRuntimeState.update(it.orbState, true, it.audioLevel)
                 it.copy(isLiveMode = true)
             }
-            showNotice("Live मोड शुरू — अब आप 'माया' बोलकर या सीधे लगातार बात कर सकते हैं।")
+            showNotice("Live मोड शुरू — अब आप 'माया' या 'हे माया' बोलकर लगातार बात कर सकते हैं।")
             speechController.startLiveMode()
         } else {
+            MayaWakeService.stop(appContext)
             _uiState.update {
                 MayaRuntimeState.update(MayaOrbState.IDLE, false, 0f)
                 it.copy(isLiveMode = false)
@@ -356,6 +376,39 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
             speechController.stopAll()
             voiceEngine.stop()
             showNotice("Live मोड बंद किया गया।")
+        }
+    }
+
+    private fun handleWakeWordOnly() {
+        playWakeChime()
+        _uiState.update {
+            MayaRuntimeState.update(MayaOrbState.SPEAKING, it.isLiveMode, 0.85f)
+            it
+        }
+        showNotice("माया सक्रिय • जी बॉस, सुन रही हूँ!")
+        voiceEngine.speak(
+            text = "जी बॉस, सुन रही हूँ। बताइए क्या आदेश है?",
+            settings = _uiState.value.settings,
+            messageId = null,
+            onStatusNotice = { notice -> showNotice(notice) },
+            onComplete = {
+                if (_uiState.value.isLiveMode) {
+                    speechController.resumeLiveModeIfActive()
+                } else {
+                    speechController.startSingleListening()
+                }
+            }
+        )
+    }
+
+    private fun playWakeChime() {
+        runCatching {
+            val toneGen = ToneGenerator(AudioManager.STREAM_MUSIC, 78)
+            toneGen.startTone(ToneGenerator.TONE_PROP_BEEP2, 170)
+            viewModelScope.launch {
+                delay(240L)
+                runCatching { toneGen.release() }
+            }
         }
     }
 
@@ -454,7 +507,18 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSettings(newSettings: MayaSettings) {
         localStore.saveSettings(newSettings)
+        speechController.setAssistantName(newSettings.assistantName)
         _uiState.update { it.copy(settings = newSettings) }
+    }
+
+    fun updateAssistantName(name: String) {
+        val cleaned = name.trim().ifBlank { "Maya" }
+        updateSettings(_uiState.value.settings.copy(assistantName = cleaned))
+        showNotice("असिस्टेंट नाम '$cleaned' सेव हो गया।")
+    }
+
+    fun clearContactsPermissionRequest() {
+        _uiState.update { it.copy(requestContactsPermission = false) }
     }
 
     fun updateGeminiKey(key: String) {
@@ -553,6 +617,7 @@ class MayaViewModel(application: Application) : AndroidViewModel(application) {
 
     override fun onCleared() {
         super.onCleared()
+        MayaWakeService.stop(appContext)
         speechController.release()
         voiceEngine.release()
     }
